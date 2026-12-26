@@ -5,6 +5,7 @@ package csi
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"time"
 
 	csipb "github.com/container-storage-interface/spec/lib/go/csi"
@@ -18,6 +19,7 @@ import (
 	blockstor "github.com/cozystack/blockstor/api/v1alpha1"
 	apiv1 "github.com/cozystack/blockstor/pkg/api/v1"
 	"github.com/cozystack/blockstor/pkg/naming"
+	"github.com/cozystack/blockstor/pkg/storage/lvm"
 	storek8s "github.com/cozystack/blockstor/pkg/store/k8s"
 )
 
@@ -211,7 +213,7 @@ func (s *Controller) checkPlacement(ctx context.Context, req volumeRequest) erro
 		return err
 	}
 
-	if pool.Status.FreeCapacity < req.sizeKib {
+	if pool.freeKib < req.sizeKib {
 		return rpcError(codes.ResourceExhausted, "the selected node's thin pool has insufficient capacity")
 	}
 
@@ -233,24 +235,39 @@ func checkNode(ctx context.Context, reader client.Reader, name string) error {
 	return nil
 }
 
-func localPool(ctx context.Context, reader client.Reader, location placement) (*blockstor.StoragePool, error) {
+type thinPool struct {
+	volumeGroup string
+	freeKib     int64
+}
+
+func localPool(ctx context.Context, reader client.Reader, location placement) (thinPool, error) {
 	var pool blockstor.StoragePool
 
 	err := reader.Get(ctx, client.ObjectKey{Name: location.pool + "." + location.node}, &pool)
 	if err != nil {
-		return nil, apiStatus("read storage pool", err)
+		return thinPool{}, apiStatus("read storage pool", err)
 	}
 
 	if !pool.DeletionTimestamp.IsZero() || pool.Status.PoolMissing || pool.Status.TotalCapacity <= 0 {
-		return nil, rpcError(codes.Unavailable, "the selected storage pool is not ready")
+		return thinPool{}, rpcError(codes.Unavailable, "the selected storage pool is not ready")
 	}
 
 	if pool.Spec.ProviderKind != thinProvider || pool.Spec.SharedSpaceID != "" ||
 		pool.Spec.NodeName != location.node || pool.Spec.PoolName != location.pool {
-		return nil, rpcError(codes.FailedPrecondition, "the selected pool must be local LVM_THIN")
+		return thinPool{}, rpcError(codes.FailedPrecondition, "the selected pool must be local LVM_THIN")
 	}
 
-	return &pool, nil
+	config, err := lvm.ThinConfigFromProps(pool.Spec.Props)
+	if err != nil {
+		return thinPool{}, status.Errorf(codes.FailedPrecondition, "invalid LVM-thin pool: %v", err)
+	}
+
+	vg := config.VolumeGroup
+	if filepath.Base(vg) != vg || vg == "." || vg == ".." {
+		return thinPool{}, rpcError(codes.FailedPrecondition, "LVM volume group must be a device path component")
+	}
+
+	return thinPool{volumeGroup: vg, freeKib: pool.Status.FreeCapacity}, nil
 }
 
 func placementOf(definition *blockstor.ResourceDefinition) placement {

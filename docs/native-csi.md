@@ -7,7 +7,8 @@ resulting block device to kubelet.
 
 Use a dedicated StorageClass with `WaitForFirstConsumer`. A volume stays
 on the worker selected for its first consumer. This driver supports one
-raw-block `ReadWriteOnce` consumer at a time. Use the existing
+raw-block `ReadWriteOnce` consumer at a time with write access. It rejects
+read-only publication. Use the existing
 [`linstor-csi` integration](usage.md#dynamic-provisioning-piraeus-components--the-linstor-csi-driver)
 for filesystem volumes, replicas, volume expansion and snapshots.
 
@@ -15,12 +16,12 @@ for filesystem volumes, replicas, volume expansion and snapshots.
 
 Install blockstor CRDs, the controller and the satellites. Register at
 least one worker and a **local LVM-thin** pool named `data`, using the
-[installation and pool registration guide](usage.md). The pool needs an
-explicit `StorDriver/LvmVg` property, as set by
-`blockstor storage-pool create lvmthin`.
+[installation and pool registration guide](usage.md). Both
+`blockstor storage-pool create lvmthin` and an adopted pool with
+`StorDriver/StorPoolName: <vg>/<thinpool>` provide the backing configuration.
 
-The example assumes Linux workers with `openat2` and `mount_setattr` support
-(Linux 5.12 or newer), kubelet using
+The example assumes Linux workers with `openat2` support
+(Linux 5.6 or newer), kubelet using
 `/var/lib/kubelet`, and mount propagation enabled. The node plugin runs
 privileged in `blockstor-system` and is limited to workers labeled
 `blockstor.org/native-csi=true`. Label only workers whose local pool is

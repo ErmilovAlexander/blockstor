@@ -27,7 +27,7 @@ func TestPublishRejectsNonBlockDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := mounts.publish(id, regular, target, false)
+	err := mounts.publish(id, regular, target)
 	if status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("publishing a regular file got %v", err)
 	}
@@ -119,7 +119,7 @@ func TestBindMountSyscalls(t *testing.T) {
 
 	t.Cleanup(func() { _ = unix.Unmount(target.absolute, unix.UMOUNT_NOFOLLOW) })
 
-	if err := mounts.bindDevice(source, target, true); err != nil {
+	if err := mounts.bindDevice(source, target); err != nil {
 		t.Fatal(err)
 	}
 
@@ -128,8 +128,13 @@ func TestBindMountSyscalls(t *testing.T) {
 		t.Fatalf("read bind mount got %q, %v", got, err)
 	}
 
-	if _, err := os.OpenFile(target.absolute, os.O_WRONLY, 0); !errors.Is(err, unix.EROFS) {
-		t.Fatalf("read-only bind mount allowed writing, error: %v", err)
+	if err := os.WriteFile(target.absolute, []byte("updated payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err = os.ReadFile(source.Name())
+	if err != nil || string(got) != "updated payload" {
+		t.Fatalf("source did not receive the bind mount write: %q, %v", got, err)
 	}
 
 	if err := unix.Unmount(target.absolute, unix.UMOUNT_NOFOLLOW); err != nil {

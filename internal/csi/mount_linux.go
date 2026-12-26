@@ -33,9 +33,8 @@ type mountTarget struct {
 }
 
 type mountRecord struct {
-	Target   string `json:"target"`
-	Device   uint64 `json:"device"`
-	ReadOnly bool   `json:"readOnly"`
+	Target string `json:"target"`
+	Device uint64 `json:"device"`
 }
 
 type blockMounts struct {
@@ -69,7 +68,7 @@ func (s *blockMounts) target(path string) (mountTarget, error) {
 	return mountTarget{absolute: path, relative: filepath.Join(publishDirectory, volume, pod)}, nil
 }
 
-func (s *blockMounts) publish(volumeHandle, source string, target mountTarget, readOnly bool) error {
+func (s *blockMounts) publish(volumeHandle, source string, target mountTarget) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -94,8 +93,8 @@ func (s *blockMounts) publish(volumeHandle, source string, target mountTarget, r
 		return err
 	}
 
-	if record != nil && (record.Target != target.relative || record.ReadOnly != readOnly) {
-		return rpcError(codes.FailedPrecondition, "volume is already published at a different target or with a different access mode")
+	if record != nil && record.Target != target.relative {
+		return rpcError(codes.FailedPrecondition, "volume is already published at a different target")
 	}
 
 	if current != nil {
@@ -115,12 +114,12 @@ func (s *blockMounts) publish(volumeHandle, source string, target mountTarget, r
 
 	// Record ownership before creating the target or mounting, so a retry
 	// after a crash can check the existing file or mount before using it.
-	err = s.writeRecord(volumeHandle, mountRecord{Target: target.relative, Device: identity, ReadOnly: readOnly})
+	err = s.writeRecord(volumeHandle, mountRecord{Target: target.relative, Device: identity})
 	if err != nil {
 		return err
 	}
 
-	return s.bindDevice(device, target, readOnly)
+	return s.bindDevice(device, target)
 }
 
 func (s *blockMounts) requireAbsent(target mountTarget) error {
@@ -138,7 +137,7 @@ func (s *blockMounts) requireAbsent(target mountTarget) error {
 	return rpcError(codes.FailedPrecondition, "target file already exists without CSI ownership")
 }
 
-func (s *blockMounts) bindDevice(device *os.File, target mountTarget, readOnly bool) error {
+func (s *blockMounts) bindDevice(device *os.File, target mountTarget) error {
 	file, err := s.openTarget(target, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY)
 	if errors.Is(err, fs.ErrExist) {
 		file, err = s.openTarget(target, unix.O_PATH)
@@ -160,10 +159,6 @@ func (s *blockMounts) bindDevice(device *os.File, target mountTarget, readOnly b
 		return status.Errorf(codes.Internal, "bind-mount the block device: %v", err)
 	}
 
-	if readOnly {
-		return s.remountReadOnly(target)
-	}
-
 	return nil
 }
 
@@ -180,32 +175,8 @@ func (s *blockMounts) confirmMount(target mountTarget, current *mountinfo.Info, 
 		return rpcError(codes.FailedPrecondition, "the target mount is not the recorded block device")
 	}
 
-	readOnly := strings.Contains(","+current.Options+",", ",ro,")
-	if record.ReadOnly && !readOnly {
-		return s.remountReadOnly(target)
-	}
-
-	if !record.ReadOnly && readOnly {
+	if strings.Contains(","+current.Options+",", ",ro,") {
 		return rpcError(codes.FailedPrecondition, "the device is already mounted read-only")
-	}
-
-	return nil
-}
-
-func (s *blockMounts) remountReadOnly(target mountTarget) error {
-	file, err := s.openTarget(target, unix.O_PATH)
-	if err != nil {
-		return status.Errorf(codes.Internal, "open target for read-only remount: %v", err)
-	}
-	defer file.Close()
-
-	// Change only the read-only attribute. A bind remount would have to
-	// copy all existing mount flags, including restrictions on the source.
-	attr := unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}
-
-	err = unix.MountSetattr(int(file.Fd()), "", unix.AT_EMPTY_PATH, &attr) //nolint:gosec // the descriptor is a valid Linux int
-	if err != nil {
-		return status.Errorf(codes.Internal, "remount the block device read-only: %v", err)
 	}
 
 	return nil

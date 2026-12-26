@@ -4,7 +4,6 @@ package csi
 
 import (
 	"context"
-	"path/filepath"
 
 	csipb "github.com/container-storage-interface/spec/lib/go/csi"
 	"google.golang.org/grpc/codes"
@@ -52,6 +51,12 @@ func (s *Node) NodePublishVolume(ctx context.Context, req *csipb.NodePublishVolu
 		return nil, rpcError(codes.InvalidArgument, "expected a raw-block SINGLE_NODE_WRITER capability")
 	}
 
+	// A read-only filesystem mount does not protect a block device from
+	// writes. Reject the request before touching the target or device.
+	if req.GetReadonly() {
+		return nil, rpcError(codes.InvalidArgument, "read-only raw block publication is unsupported")
+	}
+
 	target, err := s.mounts.target(req.GetTargetPath())
 	if err != nil {
 		return nil, err
@@ -67,7 +72,7 @@ func (s *Node) NodePublishVolume(ctx context.Context, req *csipb.NodePublishVolu
 		return nil, err
 	}
 
-	err = s.mounts.publish(req.GetVolumeId(), source, target, req.GetReadonly())
+	err = s.mounts.publish(req.GetVolumeId(), source, target)
 	if err != nil {
 		return nil, err
 	}
@@ -131,9 +136,7 @@ func (s *Node) blockPath(ctx context.Context, definition *blockstor.ResourceDefi
 		return "", err
 	}
 
-	vg := pool.Spec.Props["StorDriver/LvmVg"]
-	if vg == "" || filepath.Base(vg) != vg || vg == "." || vg == ".." ||
-		reported != lvm.VolumeDevicePath(vg, storage.Volume{ResourceName: definition.Name}) {
+	if reported != lvm.VolumeDevicePath(pool.volumeGroup, storage.Volume{ResourceName: definition.Name}) {
 		return "", rpcError(codes.FailedPrecondition, "the satellite did not report the expected LVM device")
 	}
 

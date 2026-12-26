@@ -107,7 +107,7 @@ func seedNativeCSIPool(t *testing.T, ctx context.Context, kube client.Client) {
 		ObjectMeta: metav1.ObjectMeta{Name: csiTestPool + "." + csiTestNode},
 		Spec: blockstor.StoragePoolSpec{
 			PoolName: csiTestPool, NodeName: csiTestNode, ProviderKind: "LVM_THIN",
-			Props: map[string]string{"StorDriver/LvmVg": "vg_data", "StorDriver/ThinPool": "thin"},
+			Props: map[string]string{"StorDriver/StorPoolName": "vg_data/thin"},
 		},
 	}
 
